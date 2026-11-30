@@ -6,6 +6,7 @@ exceptions) and controls.py (manual controls, sent only when a person asks).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import timedelta
@@ -73,7 +74,19 @@ def _handle_pod_unreachable(coordinator: DataUpdateCoordinator, hub: CameraHub,
     manager.observe(None, robot_reachable=False)
     busy = manager.cycle.phase != IDLE or manager.cryosleep.enabled
     coordinator.update_interval = timedelta(seconds=min(poll_s, CYCLE_POLL_S) if busy else poll_s)
-    raise UpdateFailed(f"wire-pod unreachable: {exc}") from exc
+    detail = str(exc) or type(exc).__name__
+    raise UpdateFailed(f"wire-pod unreachable: {detail}") from exc
+
+
+async def _retry_transient(fn, *args, delay_s: float = 1.0):
+    """Retry a single transient network or timeout error once before failing."""
+    for attempt in range(2):
+        try:
+            return await fn(*args)
+        except (aiohttp.ClientError, TimeoutError):
+            if attempt == 1:
+                raise
+            await asyncio.sleep(delay_s)
 
 
 def _make_coordinator(hass: HomeAssistant, entry: ConfigEntry, session: object,
@@ -88,13 +101,13 @@ def _make_coordinator(hass: HomeAssistant, entry: ConfigEntry, session: object,
         was_reachable = bool(isinstance(coordinator.data, dict) and coordinator.data.get("robot_reachable"))
         quiet: dict | None = None
         try:
-            quiet = await get_quiet_mode(session, base, serial)
+            quiet = await _retry_transient(get_quiet_mode, session, base, serial)
         except WirePodError as exc:
             _LOGGER.debug("quiet_mode poll error for %s: %s", serial, exc)
         except (aiohttp.ClientError, TimeoutError) as exc:
             _handle_pod_unreachable(coordinator, hub, manager, poll_s, exc)
         try:
-            data = await get_battery(session, base, serial, BATTERY_TIMEOUT_S)
+            data = await _retry_transient(get_battery, session, base, serial, BATTERY_TIMEOUT_S)
         except WirePodError as exc:
             hub.set_robot_reachable(False, f"robot not answering wire-pod: {exc}"[:200])
             manager.observe(None, robot_reachable=False)
