@@ -181,6 +181,9 @@ sections:
         entity: light.vector_demo_face_backlight
         name: Face backlight
       - type: tile
+        entity: number.vector_demo_backlight_brightness
+        name: Backlight
+      - type: tile
         entity: switch.vector_demo_mute_microphones
         name: Mute mics
       - type: tile

@@ -27,6 +27,7 @@ POLL_TIMEOUT_S = 8.0
 STILL_WAIT_S = 7.0
 STATUS_KEEPALIVE_S = 5.0
 MAX_STREAM_STATUS_FRAMES = 720
+LIVE_RETRY_COOLDOWN_S = 10.0
 
 BATTERY_LEVELS = {0: "unknown", 1: "low", 2: "nominal", 3: "full"}
 
@@ -44,6 +45,9 @@ WAKE_PHOTO_PAUSE_S = 3.0
 PHOTO_SETTLE_FRAMES = 5           # frames let pass so the exposure settles
 PHOTO_KEEP = 50
 SIGNAL_PHOTO = "vector_wirepod_photo_{}"
+# 0.15.0: the face backlight level just written by one entity (light or slider), so the other shows
+# it at once instead of after its next 300 s poll. Payload: int level 0..BACKLIGHT_MAX.
+SIGNAL_BACKLIGHT = "vector_wirepod_backlight_{}"
 EVENT_PHOTO = "vector_wirepod_photo"
 
 # Cryosleep mode (cryosleep.py).

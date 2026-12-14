@@ -276,7 +276,8 @@ class VolumeEntityTests(unittest.TestCase):
 
         entities, update_before_add = asyncio.run(run())
         self.assertTrue(update_before_add)
-        self.assertEqual(len(entities), 1)
+        self.assertEqual(len(entities), 2)                  # 0.15.0 adds the backlight slider second
+        self.assertEqual(entities[1]._attr_unique_id, "0dd1cafe_backlight_level")
         ent = entities[0]
         self.assertEqual((ent._attr_unique_id, ent._attr_name), ("0dd1cafe_volume", "Volume"))
         self.assertEqual(ent._attr_mode, NUMBER_MODE.SLIDER)

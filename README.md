@@ -124,6 +124,14 @@ entities fill in as it answers.
   is unreachable and enforce an 8 s poll timeout to avoid slow-update warnings.
 - `Head angle`, `Lift height`, and `Say` (`last_said`) restore their last state across restarts.
 
+**Backlight brightness & passive camera gate (`0.15.0–0.15.1`)**
+
+- `Backlight brightness` (`number`) syncs cleanly with `Face backlight` (`light`) and is included in
+  [`dashboards/vector.yaml`](dashboards/vector.yaml).
+- Camera streaming honours `Quiet mode` locally before hitting wire-pod, treats HTTP `409`
+  conflict responses as non-backoff gating, and retries interactive live-open cleanly.
+- Renamed internal hardware helper module to `robot_hardware.py` to avoid module name collisions.
+
 ## Services and Dashboard
 
 The integration registers six services under `vector_wirepod` (`say`, `drive`, `turn`, `set_head`,

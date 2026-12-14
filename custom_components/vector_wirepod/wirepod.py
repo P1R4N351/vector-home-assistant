@@ -98,6 +98,7 @@ STATE_NO_FRAMES = "no_frames"
 STATE_WITHHELD = "withheld"
 STATE_ROBOT_UNREACHABLE = "robot_unreachable"
 STATE_ASLEEP = "robot_asleep"
+STATE_QUIET = "quiet_mode"
 ALL_STATES = (
     STATE_IDLE,
     STATE_STARTING,
@@ -106,7 +107,18 @@ ALL_STATES = (
     STATE_WITHHELD,
     STATE_ROBOT_UNREACHABLE,
     STATE_ASLEEP,
+    STATE_QUIET,
 )
+
+LIVE_RETRY_COOLDOWN_S = 10.0
+
+
+class _GatedCameraSession(Exception):
+    """Raised when wire-pod refuses /cam-stream with 409 (sleep/quiet/cryo) to avoid backoff."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
 
 
 class WirePodError(Exception):
@@ -620,13 +632,14 @@ class FrameParser:
 class HubConfig:
     base_url: str
     serial: str
-    header_timeout_s: float = 6.0
+    header_timeout_s: float = 9.0
     stall_timeout_s: float = 5.0
     backoff_min_s: float = 60.0
     backoff_max_s: float = 1800.0
     max_frame_bytes: int = 2_000_000
     chunk_bytes: int = 16384
     max_chunks_per_session: int = 5_000_000
+    live_retry_cooldown_s: float = LIVE_RETRY_COOLDOWN_S
 
 
 class Lease:
@@ -658,6 +671,7 @@ class CameraHub:
         self._allowed = True
         self._reachable = True
         self._asleep = False
+        self._quiet = False
         self._unreachable_detail = ""
         self._task: asyncio.Task | None = None
         self._frame: bytes | None = None
@@ -665,6 +679,7 @@ class CameraHub:
         self._seq = 0
         self._fails = 0
         self._retry_at = 0.0
+        self._last_fail_at: float | None = None
         self._state = STATE_IDLE
         self._detail = ""
         self.sessions_opened = 0
@@ -722,7 +737,7 @@ class CameraHub:
 
     def can_start(self) -> bool:
         return (self._allowed and self._reachable and not self._asleep
-                and self._clock() >= self._retry_at)
+                and not self._quiet and self._clock() >= self._retry_at)
 
     def diagnostics(self) -> dict:
         age = self.frame_age_s()
@@ -732,6 +747,7 @@ class CameraHub:
             "allowed": self._allowed,
             "reachable": self._reachable,
             "asleep": self._asleep,
+            "quiet": self._quiet,
             "viewers": self._viewers,
             "seq": self._seq,
             "frame_age_s": None if age is None else round(age, 1),
@@ -752,8 +768,15 @@ class CameraHub:
                 self._listeners.remove(callback)
         return remove
 
-    def acquire(self) -> Lease:
+    def acquire(self, *, interactive: bool = False) -> Lease:
         self._viewers += 1
+        if (interactive and self._task is None and self._allowed and self._reachable
+                and not self._asleep and not self._quiet and self._clock() < self._retry_at):
+            if (self._last_fail_at is None
+                    or (self._clock() - self._last_fail_at) >= self.cfg.live_retry_cooldown_s):
+                self._retry_at = 0.0
+                if self._state == STATE_NO_FRAMES:
+                    self._reconcile_resting_state()
         self._maybe_start()
         return Lease(self)
 
@@ -792,6 +815,24 @@ class CameraHub:
         elif self._state == STATE_ASLEEP:
             self._fails = 0
             self._retry_at = 0.0
+            self._last_fail_at = None
+            self._reconcile_resting_state()
+            self._maybe_start()
+
+    def set_quiet_mode(self, quiet: bool) -> None:
+        """Told by the caller when Quiet Mode holds the robot. Nothing is opened meanwhile."""
+        want = bool(quiet)
+        if want == self._quiet:
+            return
+        self._quiet = want
+        if want:
+            self._stop()
+            if self._allowed and self._reachable and not self._asleep:
+                self._set_state(STATE_QUIET, "quiet mode on; the camera is not opened")
+        else:
+            self._fails = 0
+            self._retry_at = 0.0
+            self._last_fail_at = None
             self._reconcile_resting_state()
             self._maybe_start()
 
@@ -800,6 +841,7 @@ class CameraHub:
         news that the robot has just woken."""
         self._fails = 0
         self._retry_at = 0.0
+        self._last_fail_at = None
         if self._state == STATE_NO_FRAMES:
             self._reconcile_resting_state()
         self._maybe_start()
@@ -910,6 +952,8 @@ class CameraHub:
             self._set_state(STATE_ROBOT_UNREACHABLE, self._unreachable_detail or "robot not answering")
         elif self._asleep:
             self._set_state(STATE_ASLEEP, "robot asleep; the camera is not opened")
+        elif self._quiet:
+            self._set_state(STATE_QUIET, "quiet mode on; the camera is not opened")
         elif self._retry_at > self._clock():
             if self._state != STATE_NO_FRAMES:
                 self._set_state(STATE_NO_FRAMES, f"waiting; next try in {int(self.retry_in_s())} s")
@@ -934,29 +978,42 @@ class CameraHub:
         self._seq += 1
         self._fails = 0
         self._retry_at = 0.0
+        self._last_fail_at = None
         if self._state != STATE_STREAMING:
             self._set_state(STATE_STREAMING, "")
             return
         self._signal()
 
     def _record_failure(self, detail: str) -> None:
+        now = self._clock()
+        self._last_fail_at = now
         self._fails += 1
         delay = min(self.cfg.backoff_max_s,
                     self.cfg.backoff_min_s * (2 ** min(self._fails - 1, 20)))
-        self._retry_at = self._clock() + delay
+        self._retry_at = now + delay
         self._set_state(STATE_NO_FRAMES, f"{detail}; next try in {int(delay)} s")
+
+    def _apply_gated_reason(self, reason: str) -> None:
+        if "quiet" in reason:
+            self._quiet = True
+        else:
+            self._asleep = True
+        self._reconcile_resting_state()
 
     async def _run(self) -> None:
         me = asyncio.current_task()
         assert me is not None
         seq_before = self._seq
         failure = ""
+        gated_reason: str | None = None
         self._set_state(STATE_STARTING, "")
         try:
             await self._session_frames()
             failure = "stream ended before any frame"
         except asyncio.CancelledError:
             raise
+        except _GatedCameraSession as exc:
+            gated_reason = exc.reason
         except TimeoutError:
             failure = (f"no frames within {self.cfg.header_timeout_s:g} s "
                        "(robot asleep, or camera busy)")
@@ -965,7 +1022,10 @@ class CameraHub:
         finally:
             if self._task is me:
                 self._task = None
-                self._finish(self._seq - seq_before, failure)
+                if gated_reason is not None:
+                    self._apply_gated_reason(gated_reason)
+                else:
+                    self._finish(self._seq - seq_before, failure)
 
     def _finish(self, got: int, failure: str) -> None:
         if got == 0:
@@ -1007,6 +1067,12 @@ class CameraHub:
         return got
 
     async def _check_start(self, resp: aiohttp.ClientResponse) -> None:
+        if resp.status == 409:
+            body = (await resp.content.read(200)).decode("utf-8", "replace").strip().lower()
+            if any(tok in body for tok in ("robot_asleep", "cryosleep_active", "quiet_mode_active")):
+                raise _GatedCameraSession(body)
+            msg = f"cam-stream: http {resp.status}: {body}" if body else f"cam-stream: http {resp.status}"
+            raise WirePodError(msg)
         if resp.status != 200:
             body = (await resp.content.read(200)).decode("utf-8", "replace").strip()
             msg = f"cam-stream: http {resp.status}: {body}" if body else f"cam-stream: http {resp.status}"

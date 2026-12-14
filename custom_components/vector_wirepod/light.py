@@ -17,11 +17,11 @@ from homeassistant.components.light import ATTR_BRIGHTNESS, ColorMode, LightEnti
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .camera import device_info
-from .const import CONF_SERIAL, POLL_TIMEOUT_S, SIGNAL_RECOVERED
+from .const import CONF_SERIAL, POLL_TIMEOUT_S, SIGNAL_BACKLIGHT, SIGNAL_RECOVERED
 from .cryosleep import bind_cryosleep_entity, cryosleep_displaced, guard_not_cryosleep
 from .wirepod import BACKLIGHT_MAX, WirePodError, get_backlight, set_backlight
 
@@ -77,8 +77,22 @@ class FaceBacklight(LightEntity):
             def _on_recovered() -> None:
                 self.async_schedule_update_ha_state(True)
 
+            @callback
+            def _on_backlight(level: int) -> None:
+                self.took_announced(level)
+
             self.async_on_remove(async_dispatcher_connect(
                 self.hass, SIGNAL_RECOVERED.format(self._data.serial), _on_recovered))
+            self.async_on_remove(async_dispatcher_connect(
+                self.hass, SIGNAL_BACKLIGHT.format(self._data.serial), _on_backlight))
+
+    def took_announced(self, level: object) -> None:
+        """0.15.0: show a level written by the Backlight brightness slider; ignore anything malformed."""
+        if isinstance(level, bool) or not isinstance(level, int) or not 0 <= level <= BACKLIGHT_MAX:
+            return
+        if level != self._level:
+            self._took(level)
+            self.async_write_ha_state()
 
     @property
     def is_on(self) -> bool | None:
@@ -125,6 +139,8 @@ class FaceBacklight(LightEntity):
         if self._level is None:
             raise HomeAssistantError("This robot or pod offers no backlight control")
         self.async_write_ha_state()
+        if getattr(self, "hass", None) is not None:
+            async_dispatcher_send(self.hass, SIGNAL_BACKLIGHT.format(data.serial), self._level)
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         if ATTR_BRIGHTNESS in kwargs:

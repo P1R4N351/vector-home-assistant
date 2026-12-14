@@ -24,7 +24,7 @@ from .const import (BATTERY_POLL_S, BATTERY_TIMEOUT_S, CONF_BATTERY_POLL_S,
                     CONF_FALLBACK_URL, CONF_SERIAL, CONF_WIREPOD_URL, CYCLE_POLL_S,
                     DOMAIN, FAILOVER_CONNECT_TIMEOUT_S, MIN_BATTERY_POLL_S,
                     PLATFORMS, PRIMARY_RETRY_S, SIGNAL_RECOVERED)
-from . import hardware
+from . import robot_hardware
 from .failover import FailoverSession
 from .manager import VectorManager
 from .services import async_register_services, async_unregister_services
@@ -50,10 +50,10 @@ class VectorData:
 def _sync_device_model(hass: HomeAssistant, entry_id: str, serial: str, hub: CameraHub) -> None:
     """Show the robot as what its camera says it is (Anki Vector, or Vector 2.0)."""
     registry = dr.async_get(hass)
-    device = registry.async_get_device_by_identifier((DOMAIN, serial), entry_id)
+    device = registry.async_get_device(identifiers={(DOMAIN, serial)})
     if device is None:
         return
-    maker, model = hardware.maker_and_model(serial, hub.frame_size())
+    maker, model = robot_hardware.maker_and_model(serial, hub.frame_size())
     if device.manufacturer != maker or device.model != model:
         registry.async_update_device(device.id, manufacturer=maker, model=model)
 
@@ -137,6 +137,9 @@ async def _finish_reachable_poll(hass: HomeAssistant, coordinator: DataUpdateCoo
     manager.observe(data["robot_state"], robot_reachable=True)
     state = data["robot_state"]
     hub.set_robot_asleep(bool(state and state.get("asleep")) or manager.cycle.phase == GOING or manager.cryosleep.enabled)
+    if callable(getattr(hub, "set_quiet_mode", None)):
+        hub.set_quiet_mode(bool(isinstance(quiet, dict) and (
+            quiet.get("enabled") or quiet.get("active") or quiet.get("holding_reserve"))))
     busy = manager.cycle.phase != IDLE or manager.cryosleep.enabled
     coordinator.update_interval = timedelta(seconds=min(poll_s, CYCLE_POLL_S) if busy else poll_s)
     if not was_reachable:

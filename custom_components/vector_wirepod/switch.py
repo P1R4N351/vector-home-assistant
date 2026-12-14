@@ -154,6 +154,9 @@ class QuietModeSwitch(CoordinatorEntity, SwitchEntity, RestoreEntity):
             try:
                 res = await set_quiet_mode(
                     self._data.session, self._data.base_url, self._data.serial, want)
+                if callable(getattr(self._data.hub, "set_quiet_mode", None)):
+                    self._data.hub.set_quiet_mode(bool(
+                        res.get("enabled") or res.get("active") or res.get("holding_reserve")))
                 if isinstance(self.coordinator.data, dict):
                     self.coordinator.data["quiet_mode"] = res
             except (aiohttp.ClientError, TimeoutError, WirePodError):
@@ -218,6 +221,9 @@ class QuietModeSwitch(CoordinatorEntity, SwitchEntity, RestoreEntity):
         res = await set_quiet_mode(
             self._data.session, self._data.base_url, self._data.serial, enabled)
         self._desired = bool(res.get("enabled", enabled))
+        if callable(getattr(self._data.hub, "set_quiet_mode", None)):
+            self._data.hub.set_quiet_mode(bool(
+                res.get("enabled") or res.get("active") or res.get("holding_reserve")))
         if isinstance(self.coordinator.data, dict):
             self.coordinator.data["quiet_mode"] = res
         self.async_write_ha_state()

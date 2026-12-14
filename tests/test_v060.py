@@ -5,7 +5,7 @@ from pathlib import Path
 sys.path.append(str(Path(__file__).resolve().parent.parent / "custom_components" / "vector_wirepod"))  # after the stdlib: select.py is a platform
 import aiohttp
 from aiohttp import web
-import hardware
+import robot_hardware as hardware
 import wirepod
 
 
