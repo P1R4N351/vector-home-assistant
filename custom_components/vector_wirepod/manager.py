@@ -69,6 +69,9 @@ class VectorManager:
 
     async def set_quiet(self, on: bool) -> None:
         result = await set_quiet_mode(self.session, self.base_url, self.serial, on)
+        if callable(getattr(self.hub, "set_quiet_mode", None)):
+            self.hub.set_quiet_mode(bool(
+                result.get("enabled") or result.get("active") or result.get("holding_reserve")))
         data = self.coordinator.data if self.coordinator is not None else None
         if isinstance(data, dict):
             data["quiet_mode"] = result

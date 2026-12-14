@@ -110,3 +110,14 @@ class TestTransientRetry(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class TestDeviceRegistryCompatibility(unittest.TestCase):
+    def test_device_model_uses_supported_identifier_lookup(self) -> None:
+        registry = mock.Mock()
+        registry.async_get_device.return_value = types.SimpleNamespace(
+            id="device", manufacturer="old", model="old")
+        hub = types.SimpleNamespace(frame_size=lambda: (1280, 720))
+        with mock.patch.object(INIT.dr, "async_get", return_value=registry, create=True):
+            INIT._sync_device_model(object(), "entry", SERIAL, hub)
+        registry.async_get_device.assert_called_once_with(identifiers={(INIT.DOMAIN, SERIAL)})
+        registry.async_update_device.assert_called_once()

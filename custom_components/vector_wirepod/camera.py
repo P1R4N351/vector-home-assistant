@@ -21,7 +21,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from . import hardware, placeholder
+from . import robot_hardware, placeholder
 from .const import (BATTERY_LEVELS, CONF_SERIAL, CONF_STILL_REFRESH_S, CONF_WIREPOD_URL,
                     DEFAULT_STILL_REFRESH_S, DOMAIN, MAX_STREAM_STATUS_FRAMES,
                     STATUS_KEEPALIVE_S, STILL_WAIT_S)
@@ -40,7 +40,7 @@ def device_info(entry: ConfigEntry) -> DeviceInfo:
     serial = entry.data[CONF_SERIAL]
     data = getattr(entry, "runtime_data", None)
     size = data.hub.frame_size() if data is not None else None
-    maker, model = hardware.maker_and_model(serial, size)
+    maker, model = robot_hardware.maker_and_model(serial, size)
     return DeviceInfo(identifiers={(DOMAIN, serial)}, name=entry.title,
                       manufacturer=maker, model=model, serial_number=serial,
                       configuration_url=entry.data.get(CONF_WIREPOD_URL))
@@ -147,7 +147,7 @@ class VectorCamera(CoordinatorEntity, Camera, RestoreEntity):
     async def handle_async_mjpeg_stream(self, request: web.Request) -> web.StreamResponse | None:
         assert request is not None and self._hub is not None
         hub = self._hub
-        lease = hub.acquire()
+        lease = hub.acquire(interactive=True)
         state = {"last": hub.seq, "status_sent": False, "status_frames": 0}
         wait_s = hub.cfg.header_timeout_s + hub.cfg.stall_timeout_s
 
