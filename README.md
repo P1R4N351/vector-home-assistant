@@ -182,6 +182,14 @@ tests/check.sh --quick  # unit tests only
 The tests run with aiohttp and Pillow; Home Assistant is used when installed and replaced by
 stand-ins otherwise. `tests/mutate.py` breaks one rule at a time and checks that a test fails.
 
+## Support
+
+If this work is useful to you, donations are gratefully accepted.
+They are voluntary, unlock nothing, and go to this repository's maintainers (PiSCES).
+
+- Bitcoin: `bc1q4a3lqcg87rvw7vxulausdqhhuwkwwa6w6v4mxx`
+- VitaDB profile: [PiSCES](https://www.rinnegatamante.eu/vitadb/#/user/PiSCES)
+
 ## Licence
 
 Code: Mozilla Public License 2.0 (`LICENSE`). Documentation: CC BY 4.0. The icon in
